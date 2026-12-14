@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Catalog Management</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+</head>
+<body class="bg-light">
+
+<nav class="navbar navbar-dark bg-primary mb-4">
+    <div class="container">
+        <span class="navbar-brand fw-bold">Catalog Management</span>
+        <button class="btn btn-sm btn-outline-light" onclick="logout()">Logout</button>
+    </div>
+</nav>
+
+<div class="container">
+    <!-- Alert Pesan Error / Sukses -->
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <!-- Form Tambah / Edit Produk -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header fw-bold" id="formTitle">Tambah Produk</div>
+        <div class="card-body">
+            <form id="productForm" class="row g-3">
+                <div class="col-md-3">
+                    <input type="text" id="productId" class="form-control" placeholder="ID (contoh: P001)" required>
+                </div>
+                <div class="col-md-4">
+                    <input type="text" id="productName" class="form-control" placeholder="Nama Produk" required>
+                </div>
+                <div class="col-md-3">
+                    <input type="number" id="productPrice" class="form-control" placeholder="Harga (min. 1000)" min="1000" required>
+                </div>
+                <div class="col-md-2 d-flex gap-2">
+                    <button type="submit" class="btn btn-success w-100">Simpan</button>
+                    <button type="button" id="cancelEditBtn" class="btn btn-secondary d-none" onclick="resetForm()">Batal</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Tabel Daftar Produk -->
+    <div class="card shadow-sm">
+        <div class="card-header fw-bold">Daftar Produk</div>
+        <div class="card-body p-0">
+            <table class="table table-striped mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>ID</th>
+                        <th>Nama Produk</th>
+                        <th>Harga</th>
+                        <th style="width: 160px;">Aksi</th>
+                    </tr>
+                </thead>
+                <tbody id="productTableBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+const API_BASE_URL = 'http://localhost:8081/api/products';
+let isEditMode = false;
+
+// 1. Cek token JWT; jika belum login arahkan kembali ke login.html
+function getToken() {
+    const token = localStorage.getItem('jwtToken');
+    if (!token) {
+        window.location.href = 'login.html';
+    }
+    return token;
+}
+
+// 2. Tangani jika backend mengembalikan 401 Unauthorized
+function handleUnauthorized(response) {
+    if (response.status === 401) {
+        localStorage.removeItem('jwtToken');
+        window.location.href = 'login.html';
+        throw new Error('Sesi habis, silakan login kembali.');
+    }
+}
+
+function showAlert(message, type = 'success') {
+    const alertBox = document.getElementById('alertBox');
+    alertBox.className = `alert alert-${type}`;
+    alertBox.textContent = message;
+    setTimeout(() => alertBox.classList.add('d-none'), 4000);
+}
+
+// 3. GET semua produk dengan Bearer token
+function loadProducts() {
+    fetch(API_BASE_URL, {
+        headers: {
+            'Authorization': 'Bearer ' + getToken()
+        }
+    })
+    .then(response => {
+        handleUnauthorized(response);
+        if (!response.ok) throw new Error('Gagal memuat data produk.');
+        return response.json();
+    })
+    .then(products => {
+        renderTable(products);
+    })
+    .catch(err => console.error(err));
+}
+
+// 4. Render baris tabel katalog produk
+function renderTable(products) {
+    const tbody = document.getElementById('productTableBody');
+    tbody.replaceChildren();
+
+    if (products.length === 0) {
+        const row = tbody.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 4;
+        cell.className = 'text-center py-3 text-muted';
+        cell.textContent = 'Belum ada produk.';
+        return;
+    }
+
+    products.forEach(product => {
+        const row = tbody.insertRow();
+        row.insertCell().textContent = product.id;
+        row.insertCell().textContent = product.name;
+
+        const priceCell = row.insertCell();
+        priceCell.textContent = `Rp ${Number(product.price).toLocaleString('id-ID')}`;
+
+        const actionCell = row.insertCell();
+
+        const editBtn = document.createElement('button');
+        editBtn.className = 'btn btn-sm btn-warning me-1';
+        editBtn.textContent = 'Edit';
+        editBtn.onclick = () => editProduct(product.id, product.name, product.price);
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.className = 'btn btn-sm btn-danger';
+        deleteBtn.textContent = 'Hapus';
+        deleteBtn.onclick = () => deleteProduct(product.id);
+
+        actionCell.append(editBtn, deleteBtn);
+    });
+}
+
+// 5. POST (Tambah) & PUT (Update) produk dengan Bearer token
+document.getElementById('productForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+
+    const id = document.getElementById('productId').value.trim();
+    const productData = {
+        id: id,
+        name: document.getElementById('productName').value.trim(),
+        price: parseFloat(document.getElementById('productPrice').value)
+    };
+
+    const url = isEditMode ? `${API_BASE_URL}/${encodeURIComponent(id)}` : API_BASE_URL;
+    const method = isEditMode ? 'PUT' : 'POST';
+
+    try {
+        const response = await fetch(url, {
+            method: method,
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + getToken()
+            },
+            body: JSON.stringify(productData)
+        });
+
+        handleUnauthorized(response);
+
+        if (!response.ok) {
+            const errorBody = await response.json().catch(() => null);
+            const detailMsg = errorBody?.message || 'Gagal menyimpan data produk.';
+            throw new Error(detailMsg);
+        }
+
+        showAlert(isEditMode ? 'Produk berhasil diperbarui.' : 'Produk berhasil ditambahkan.');
+        resetForm();
+        loadProducts();
+    } catch (err) {
+        showAlert(err.message, 'danger');
+    }
+});
+
+function editProduct(id, name, price) {
+    isEditMode = true;
+    document.getElementById('formTitle').textContent = 'Edit Produk';
+
+    const idInput = document.getElementById('productId');
+    idInput.value = id;
+    idInput.readOnly = true;
+
+    document.getElementById('productName').value = name;
+    document.getElementById('productPrice').value = price;
+    document.getElementById('cancelEditBtn').classList.remove('d-none');
+}
+
+function resetForm() {
+    isEditMode = false;
+    document.getElementById('formTitle').textContent = 'Tambah Produk';
+
+    const idInput = document.getElementById('productId');
+    idInput.readOnly = false;
+
+    document.getElementById('productForm').reset();
+    document.getElementById('cancelEditBtn').classList.add('d-none');
+}
+
+// 6. DELETE produk dengan Bearer token
+function deleteProduct(id) {
+    if (!confirm('Yakin ingin menghapus produk ini?')) return;
+
+    fetch(`${API_BASE_URL}/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+            'Authorization': 'Bearer ' + getToken()
+        }
+    })
+    .then(response => {
+        handleUnauthorized(response);
+        if (!response.ok) throw new Error('Gagal menghapus produk.');
+        showAlert('Produk berhasil dihapus.');
+        loadProducts();
+    })
+    .catch(err => showAlert(err.message, 'danger'));
+}
+
+// 7. Logout: hapus token dari localStorage lalu kembali ke login.html
+function logout() {
+    localStorage.removeItem('jwtToken');
+    window.location.replace('login.html');
+}
+
+// Jalankan otomatis saat halaman dibuka
+getToken();
+loadProducts();
+</script>
+</body>
+</html>
